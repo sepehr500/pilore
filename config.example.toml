@@ -1,0 +1,58 @@
+# pilore configuration — copy to ~/.config/pilore/config.toml
+# Every key is optional; the values shown are the defaults. Paths may start with ~.
+
+# Where pi writes sessions. Defaults to $PI_CODING_AGENT_DIR/sessions or ~/.pi/agent/sessions.
+# sessions_dir = "~/.pi/agent/sessions"
+
+# The pi executable used when you press ↵ on a session.
+# pi_bin = "pi"
+
+# Index and sidecar (stars/tags/notes) location. Defaults to $XDG_DATA_HOME/pilore.
+# data_dir = "~/.local/share/pilore"
+
+# Short UI transitions. Set false for a completely static screen.
+animations = true
+
+# Session sources. When omitted, pi's tree is used, plus oh-my-pi's
+# (~/.omp/agent/sessions) if it exists. Set explicitly to control which
+# binary resumes which tree, or to add more.
+# [[sources]]
+# dir   = "~/.pi/agent/sessions"
+# bin   = "pi"
+# args  = ["--session"]
+# label = "pi"
+#
+# [[sources]]
+# dir   = "~/.omp/agent/sessions"
+# bin   = "omp"
+# args  = ["--resume"]
+# label = "omp"
+
+[weights]
+# importance = (visits·ln(1+visits) + turns·ln(1+turns) + compactions·n + span·ln(1+days))
+#              × (recency_floor + e^(−days_since_last_visit / recency_days))
+visits       = 3.0
+turns        = 1.0
+compactions  = 1.5
+span         = 1.0
+star         = 4.0      # added to the base score of starred sessions
+recency_days = 30.0
+recency_floor = 0.4     # old sessions fade to this fraction, never to zero
+
+visit_gap_minutes = 120 # a gap this long between your messages starts a new visit
+one_shot_turns    = 3   # 1 visit AND ≤ this many turns = hidden as noise (^N shows them)
+
+[backup]
+# A directory path, or s3://bucket/prefix. Required for `pilore backup`.
+# destination = "s3://my-bucket/pi-sessions"
+# destination = "/mnt/nas/pi-sessions"
+
+# Encrypt blobs with age. Generate a key with `pilore backup keygen`.
+# Manifests (file names, sizes, hostname) are NOT encrypted — see SECURITY.md.
+# age_recipients = ["age1..."]
+# age_identity   = "~/.config/pilore/backup.agekey"
+
+# Retention: keep one snapshot per day for N days and one per month for N months.
+# 0 disables a tier; both 0 keeps everything.
+keep_daily   = 30
+keep_monthly = 12

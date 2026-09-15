@@ -1,0 +1,6 @@
+# gitleaks config: go.sum module checksums trip the generic high-entropy rule.
+[extend]
+useDefault = true
+
+[allowlist]
+paths = ['''go\.sum$''']

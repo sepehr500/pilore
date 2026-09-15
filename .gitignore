@@ -1,0 +1,22 @@
+# build
+/pilore
+/pilore.exe
+/dist/
+/coverage.out
+
+# local state — never commit an index, sidecar, or key
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.agekey
+*.pem
+*.key
+.env
+.env.*
+
+# raw session dumps and logs
+*.jsonl
+*.log
+/sessions/
+/backups/
