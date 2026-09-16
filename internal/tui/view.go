@@ -300,7 +300,6 @@ func (m *Model) viewTable(w, h int) []string {
 	ps := m.pageSize()
 	total := m.listLen()
 	end := min(total, m.offset+ps)
-	now := time.Now()
 	var topFiles map[int64]string
 	if ln.file > 0 && end > m.offset {
 		seqs := make([]int64, 0, end-m.offset)
@@ -313,17 +312,12 @@ func (m *Model) viewTable(w, h int) []string {
 	}
 	for i := m.offset; i < end; i++ {
 		sel := i == m.cursor
-		visible, grow := m.rowEnter(i-m.offset, end-m.offset, now)
-		if !visible {
-			out = append(out, "")
-			continue
-		}
 		if m.grouped && m.items[i].row == nil {
-			out = append(out, m.mark(sel)+m.viewGroupHeader(m.items[i].group, sel, ln, w, grow))
+			out = append(out, m.mark(sel)+m.viewGroupHeader(m.items[i].group, sel, ln, w))
 			continue
 		}
 		r := m.rowAt(i)
-		out = append(out, m.mark(sel)+m.viewRow(r, sel, ln, topFiles[r.meta.Seq], w, grow))
+		out = append(out, m.mark(sel)+m.viewRow(r, sel, ln, topFiles[r.meta.Seq], w))
 	}
 	if total == 0 {
 		msg := "no sessions"
@@ -356,7 +350,7 @@ func (m *Model) viewTable(w, h int) []string {
 	return out
 }
 
-func (m *Model) viewRow(r *row, selected bool, ln lanes, topFile string, w int, grow float64) string {
+func (m *Model) viewRow(r *row, selected bool, ln lanes, topFile string, w int) string {
 	th := m.theme
 	base, accent, dim, user := th.Text, th.Accent, th.Dim, th.User
 	if selected {
@@ -366,7 +360,7 @@ func (m *Model) viewRow(r *row, selected bool, ln lanes, topFile string, w int, 
 
 	var b strings.Builder
 	// Sparkline
-	spark := growSpark(m.axis.Spark(r.meta.UserTS, m.now), grow)
+	spark := m.axis.Spark(r.meta.UserTS, m.now)
 	if selected {
 		b.WriteString(accent.Render(spark))
 	} else {

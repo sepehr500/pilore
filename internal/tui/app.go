@@ -134,7 +134,7 @@ type (
 // ---------------------------------------------------------------------------
 
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(m.input.Focus(), m.startRefresh(), m.loadDetail(), m.enterAnim())
+	return tea.Batch(m.input.Focus(), m.startRefresh(), m.loadDetail())
 }
 
 func (m *Model) startRefresh() tea.Cmd {
@@ -186,7 +186,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.query != "" {
 				return m, m.runSearch(m.query)
 			}
-			return m, tea.Batch(m.loadDetail(), m.enterAnim())
+			return m, m.loadDetail()
 		}
 		return m, nil
 
@@ -404,7 +404,7 @@ func (m *Model) commonKey(key string) (tea.Model, tea.Cmd, bool) {
 		m.showOneShots = !m.showOneShots
 		m.rebuild()
 		m.clamp()
-		return m, tea.Batch(m.loadDetail(), m.enterAnim()), true
+		return m, m.loadDetail(), true
 	case "ctrl+k":
 		m.toggleStar()
 		return m, m.takeStarCmd(), true
@@ -423,7 +423,7 @@ func (m *Model) cycleSort() (tea.Model, tea.Cmd) {
 	}
 	m.rebuild()
 	m.cursor, m.offset = 0, 0
-	return m, tea.Batch(m.loadDetail(), m.enterAnim())
+	return m, m.loadDetail()
 }
 
 func (m *Model) toggleGrouped() (tea.Model, tea.Cmd) {
@@ -431,7 +431,7 @@ func (m *Model) toggleGrouped() (tea.Model, tea.Cmd) {
 	m.journal = false
 	m.rebuild()
 	m.cursor, m.offset = 0, 0
-	return m, tea.Batch(m.loadDetail(), m.enterAnim())
+	return m, m.loadDetail()
 }
 
 func (m *Model) toggleJournal() (tea.Model, tea.Cmd) {
@@ -439,7 +439,7 @@ func (m *Model) toggleJournal() (tea.Model, tea.Cmd) {
 	m.grouped = false
 	m.rebuild()
 	m.cursor, m.offset = 0, 0
-	return m, tea.Batch(m.loadDetail(), m.enterAnim())
+	return m, m.loadDetail()
 }
 
 func (m *Model) takeStarCmd() tea.Cmd {

@@ -108,7 +108,7 @@ func flatten(groups []*group) []listItem {
 }
 
 // viewGroupHeader renders a project header row.
-func (m *Model) viewGroupHeader(g *group, selected bool, ln lanes, w int, grow float64) string {
+func (m *Model) viewGroupHeader(g *group, selected bool, ln lanes, w int) string {
 	th := m.theme
 	base, accent, dim := th.Text, th.Accent, th.Dim
 	if selected {
@@ -121,7 +121,7 @@ func (m *Model) viewGroupHeader(g *group, selected bool, ln lanes, w int, grow f
 	gap := base.Render(strings.Repeat(" ", laneGap))
 
 	var b strings.Builder
-	spark := growSpark(m.axis.Render(g.buckets), grow)
+	spark := m.axis.Render(g.buckets)
 	if selected {
 		b.WriteString(accent.Render(spark))
 	} else {

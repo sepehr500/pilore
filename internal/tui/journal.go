@@ -152,20 +152,14 @@ func (m *Model) viewJournal(w, h int) []string {
 
 	ps := m.pageSize()
 	end := min(len(m.jitems), m.offset+ps)
-	now := time.Now()
 	for i := m.offset; i < end; i++ {
 		it := m.jitems[i]
 		sel := i == m.cursor
-		visible, grow := m.rowEnter(i-m.offset, end-m.offset, now)
-		if !visible {
-			out = append(out, "")
-			continue
-		}
 		if it.entry == nil {
 			out = append(out, m.mark(sel)+m.viewWeekHeader(it.week, sel, w))
 			continue
 		}
-		out = append(out, m.mark(sel)+m.viewWeekEntry(it.week, it.entry, sel, nameW, alsoW, w, grow))
+		out = append(out, m.mark(sel)+m.viewWeekEntry(it.week, it.entry, sel, nameW, alsoW, w))
 	}
 	if len(m.jitems) == 0 {
 		out = append(out, "", strings.Repeat(" ", laneWeekSpark+laneGap)+th.Dim.Render("no activity in the last 8 weeks"))
@@ -217,7 +211,7 @@ func (m *Model) viewWeekHeader(wk *week, selected bool, w int) string {
 	return line
 }
 
-func (m *Model) viewWeekEntry(wk *week, e *weekEntry, selected bool, nameW, alsoW, w int, grow float64) string {
+func (m *Model) viewWeekEntry(wk *week, e *weekEntry, selected bool, nameW, alsoW, w int) string {
 	th := m.theme
 	base, accent, dim := th.Text, th.Accent, th.Dim
 	if selected {
@@ -225,7 +219,7 @@ func (m *Model) viewWeekEntry(wk *week, e *weekEntry, selected bool, nameW, also
 	}
 	gap := base.Render(strings.Repeat(" ", laneGap))
 	var b strings.Builder
-	spark := growSpark(score.WeekSpark(e.row.meta.UserTS, wk.start, m.now), grow)
+	spark := score.WeekSpark(e.row.meta.UserTS, wk.start, m.now)
 	if selected {
 		b.WriteString(accent.Render(spark))
 	} else {

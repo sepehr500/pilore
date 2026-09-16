@@ -2,8 +2,6 @@ package tui
 
 import (
 	"math"
-	"slices"
-	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -12,18 +10,17 @@ import (
 // Animations are short (≤ 350ms), explain a state change, and cost nothing
 // when idle: the tick loop runs only while something is in flight.
 //
-//   enter   sparklines grow from flat on load and view/sort switches
-//           (never on search keystrokes; rows are never blanked)
 //   cursor  the selection marker widens ▏▎▍▌ when the cursor lands
 //   star    a fresh star shows ✦ for a beat before settling to ★
 //   spinner a braille spinner in the header while the index refreshes
 //
 // Nothing here blinks: every animation is a monotonic transition, so a
-// terminal that drops frames just sees it settle sooner.
+// terminal that drops frames just sees it settle sooner. The history
+// sparklines are deliberately static: they are a record, and animating a
+// record implies something happened to it.
 
 const (
 	frame     = 33 * time.Millisecond
-	enterDur  = 240 * time.Millisecond
 	cursorDur = 120 * time.Millisecond
 	starDur   = 200 * time.Millisecond
 )
@@ -34,7 +31,6 @@ type animMsg time.Time
 type anims struct {
 	on      bool // config: animations enabled
 	ticking bool
-	enter   time.Time
 	cursor  time.Time
 	stars   map[string]time.Time
 }
@@ -56,7 +52,7 @@ func (a *anims) active(now time.Time) bool {
 	if !a.on {
 		return false
 	}
-	if now.Sub(a.enter) < enterDur || now.Sub(a.cursor) < cursorDur {
+	if now.Sub(a.cursor) < cursorDur {
 		return true
 	}
 	for f, at := range a.stars {
@@ -85,16 +81,6 @@ func (m *Model) onTick(now time.Time) tea.Cmd {
 	return nil
 }
 
-// enterAnim restarts the pour-in; call when the list's contents change
-// meaningfully (load, search, view/sort switch) — not on star toggles.
-func (m *Model) enterAnim() tea.Cmd {
-	if !m.anim.on {
-		return nil
-	}
-	m.anim.enter = time.Now()
-	return m.kick()
-}
-
 func (m *Model) cursorAnim() tea.Cmd {
 	if !m.anim.on {
 		return nil
@@ -113,40 +99,6 @@ func (m *Model) starAnim(file string) tea.Cmd {
 	m.anim.stars[file] = time.Now()
 	return m.kick()
 }
-
-// rowEnter returns the sparkline growth factor for a visible row. Rows are
-// always drawn; only the bars animate, with a slight top-down stagger.
-func (m *Model) rowEnter(i, n int, now time.Time) (visible bool, grow float64) {
-	p := m.anim.progress(m.anim.enter, enterDur, now)
-	if p >= 1 {
-		return true, 1
-	}
-	stagger := 0.3 / float64(max(1, n))
-	start := stagger * float64(i)
-	if p <= start {
-		return true, 0
-	}
-	return true, easeOut((p - start) / (1 - start))
-}
-
-// growSpark scales block glyphs toward flat: level' = level × f.
-// Separators and empty cells are left alone.
-func growSpark(s string, f float64) string {
-	if f >= 1 {
-		return s
-	}
-	var b strings.Builder
-	for _, r := range s {
-		if i := slices.Index(blockRamp, r); i >= 0 {
-			b.WriteRune(blockRamp[int(math.Round(float64(i)*f))])
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-var blockRamp = []rune("▁▂▃▄▅▆▇█")
 
 var markerRamp = []string{"▏", "▎", "▍", "▌"}
 
