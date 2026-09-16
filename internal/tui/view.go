@@ -150,28 +150,40 @@ func (m *Model) viewControls() string {
 		if k == sortRelevance && m.hits == nil {
 			continue
 		}
-		name := k.String()
-		if k == sortImportance && m.hits != nil {
-			name = "importance × relevance"
-		}
+		name := k.label(m.hits != nil)
 		if k == m.sort {
 			keys = append(keys, th.Accent.Render("sort: "+name+" ▾"))
 		} else {
 			keys = append(keys, th.Dim.Render(name))
 		}
 	}
-	left := strings.Join(keys, th.Dim.Render(" · ")) + th.Dim.Render("  (s)")
+	var group string
 	switch {
 	case m.grouped:
-		left += "   " + th.Accent.Render("group: project ▾") + th.Dim.Render("  (g)")
+		group = th.Accent.Render("group: project ▾") + th.Dim.Render("  (g)")
 	case m.journal:
-		left += "   " + th.Accent.Render("view: journal ▾") + th.Dim.Render("  (J)")
+		group = th.Accent.Render("view: journal ▾") + th.Dim.Render("  (J)")
 	default:
-		left += "   " + th.Dim.Render("group: off (g) · journal (J)")
+		group = th.Dim.Render("group: off (g) · journal (J)")
+	}
+	boxW := min(48, max(20, m.width/3))
+	avail := max(10, m.width-boxW-2)
+	// Degrade gracefully: full sort list, then just the active key, then no
+	// group hint. Never truncate mid-word.
+	full := strings.Join(keys, th.Dim.Render(" · ")) + th.Dim.Render("  (s)")
+	active := th.Accent.Render("sort: "+m.sort.label(m.hits != nil)+" ▾") + th.Dim.Render("  (s)")
+	var left string
+	for _, cand := range []string{full + "   " + group, active + "   " + group, active} {
+		if width(cand) <= avail {
+			left = cand
+			break
+		}
+	}
+	if left == "" {
+		left = fit(active, avail)
 	}
 
 	// Search box
-	boxW := min(48, max(20, m.width/3))
 	var box string
 	if m.searching {
 		m.input.Width = boxW - 4
@@ -181,7 +193,7 @@ func (m *Model) viewControls() string {
 	} else {
 		box = th.Dim.Render("/ search to drill down ›")
 	}
-	return padBetween(fit(left, max(10, m.width-boxW-2)), fit(box, boxW), m.width)
+	return padBetween(left, fit(box, boxW), m.width)
 }
 
 // ---------------------------------------------------------------------------

@@ -28,10 +28,10 @@ screenshots:
 	  python3 -c "from PIL import Image; im=Image.open('/tmp/pilore-shots/$$s.png').convert('RGB'); im.resize((1800, round(im.height*1800/im.width)), Image.LANCZOS).save('assets/screenshot-$$s.png', optimize=True)"; \
 	done
 
-# README gif. Requires vhs (+ ttyd, ffmpeg, chromium) and pilore on PATH:
-#   go install github.com/charmbracelet/vhs@latest
-demo: install
-	rm -rf /tmp/pilore-demo && mkdir -p /tmp/pilore-demo/config/pilore /tmp/pilore-demo/data
-	PILORE_CORPUS_OUT=/tmp/pilore-demo go test ./internal/tui/ -run DemoCorpus -count=1 >/dev/null
-	printf 'sessions_dir = "/tmp/pilore-demo/sessions"\nanimations = true\n' > /tmp/pilore-demo/config/pilore/config.toml
-	PILORE_DEMO=/tmp/pilore-demo vhs demo/pilore.tape
+# README gif: scripted frames from the real model (no terminal or browser),
+# rasterised with charmbracelet/freeze and assembled by ffmpeg.
+#   go install github.com/charmbracelet/freeze@latest
+demo:
+	rm -rf /tmp/pilore-demo-frames
+	PILORE_DEMO_FRAMES=/tmp/pilore-demo-frames go test ./internal/tui/ -run DemoFrames -count=1 >/dev/null
+	scripts/demo-gif.sh /tmp/pilore-demo-frames assets/demo.gif

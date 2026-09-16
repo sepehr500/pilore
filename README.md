@@ -7,7 +7,7 @@
 A terminal UI for the sessions your [pi](https://github.com/badlogic/pi-mono) coding agent (or [oh-my-pi](https://github.com/can1357/oh-my-pi)) leaves behind: browse them by how much they mattered, search every turn, open one in pi, and back the whole corpus up.
 
 <p align="center">
-  <img src="assets/screenshot-browse.png" width="900" alt="pilore browse view: importance-sorted sessions with sparklines, a preview pane showing why the selected session ranks, its visit timeline, and recent exchanges">
+  <img src="assets/demo.gif" width="900" alt="pilore: browsing sessions ranked by importance, typing a query to drill down with matched turns highlighted, then grouping by project and revealing one-shots">
 </p>
 
 ## Why
@@ -85,12 +85,17 @@ Works out of the box. omp is a pi fork with the same JSONL format; pilore reads 
 - **Stars** live in a separate sidecar DB so index rebuilds can't lose them (tags and notes have a schema there but no UI yet).
 - Related: [pirecall](https://github.com/spences10/pirecall) syncs pi sessions to SQLite for analytics from the shell; pilore is the interactive complement.
 
+## Screens
+
+<img src="assets/screenshot-browse.png" width="900" alt="pilore browse view: importance-sorted sessions with sparklines, a preview pane showing why the selected session ranks, its visit timeline, and recent exchanges">
+
 ## Develop
 
 ```sh
 make build test vet      # go 1.25+
 make screenshots         # re-render README screenshots from the synthetic corpus (needs `freeze`)
+make demo                # re-render the README gif: scripted frames of the real model -> freeze -> ffmpeg
 PILORE_TEST_REAL=1 go test ./internal/tui/ -run RealIndex -v   # render against your own index (logs real titles)
 ```
 
-MIT. Logo: a slice of pie through a monocle, generated with Riverflow 2.5. Screenshots are rendered from an invented corpus (`internal/tui/screenshot_test.go`), not real sessions.
+MIT. Logo: a slice of pie through a monocle, generated with Riverflow 2.5. Screenshots and the demo gif are rendered from an invented corpus (`internal/tui/screenshot_test.go`, `demo_test.go`), not real sessions.

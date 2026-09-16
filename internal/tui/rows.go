@@ -40,6 +40,15 @@ func (k sortKey) String() string {
 	return [...]string{"importance", "recent", "visits", "turns", "span", "trend", "cost", "relevance"}[k]
 }
 
+// label is the display name; in search mode the importance sort is really
+// importance × relevance and says so.
+func (k sortKey) label(searching bool) string {
+	if k == sortImportance && searching {
+		return "importance × relevance"
+	}
+	return k.String()
+}
+
 // buildRows derives the visible rows from the metadata (and hits when
 // searching), applies the one-shot filter and sorts.
 func buildRows(metas []*index.Meta, hits []*index.Hit, stars map[string]bool, w score.Weights, key sortKey, showOneShots bool, now time.Time) []row {
