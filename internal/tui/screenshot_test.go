@@ -22,6 +22,22 @@ import (
 // TestScreenshots renders README screenshots from an invented corpus.
 // Gated: PILORE_SCREENSHOT_OUT=dir go test ./internal/tui/ -run Screenshots
 // Then: freeze --language ansi <dir>/browse.ans -o assets/screenshot-browse.png
+// TestDemoCorpus writes the synthetic corpus to a stable directory so a real
+// terminal session (e.g. a vhs tape for the README gif) can browse it.
+// Gated: PILORE_CORPUS_OUT=dir go test ./internal/tui/ -run DemoCorpus
+func TestDemoCorpus(t *testing.T) {
+	out := os.Getenv("PILORE_CORPUS_OUT")
+	if out == "" {
+		t.Skip("set PILORE_CORPUS_OUT to write the demo corpus")
+	}
+	os.RemoveAll(out)
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	demoCorpus(t, out)
+	t.Logf("demo corpus: %s", out)
+}
+
 func TestScreenshots(t *testing.T) {
 	out := os.Getenv("PILORE_SCREENSHOT_OUT")
 	if out == "" {

@@ -1,6 +1,6 @@
 BIN ?= $(HOME)/.local/bin
 
-.PHONY: build install test vet run screenshots
+.PHONY: build install test vet run screenshots demo
 
 build:
 	go build -trimpath -o pilore ./cmd/pilore
@@ -27,3 +27,11 @@ screenshots:
 	    --padding 20 --window=false --border.radius 8 --line-height 1.2; \
 	  python3 -c "from PIL import Image; im=Image.open('/tmp/pilore-shots/$$s.png').convert('RGB'); im.resize((1800, round(im.height*1800/im.width)), Image.LANCZOS).save('assets/screenshot-$$s.png', optimize=True)"; \
 	done
+
+# README gif. Requires vhs (+ ttyd, ffmpeg, chromium) and pilore on PATH:
+#   go install github.com/charmbracelet/vhs@latest
+demo: install
+	rm -rf /tmp/pilore-demo && mkdir -p /tmp/pilore-demo/config/pilore /tmp/pilore-demo/data
+	PILORE_CORPUS_OUT=/tmp/pilore-demo go test ./internal/tui/ -run DemoCorpus -count=1 >/dev/null
+	printf 'sessions_dir = "/tmp/pilore-demo/sessions"\nanimations = true\n' > /tmp/pilore-demo/config/pilore/config.toml
+	PILORE_DEMO=/tmp/pilore-demo vhs demo/pilore.tape

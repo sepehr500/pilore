@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"time"
@@ -20,7 +21,19 @@ import (
 )
 
 // version is set by goreleaser via -ldflags "-X main.version=…".
-var version = "dev"
+// version is set by goreleaser via -ldflags; `go install pkg@vX` leaves it
+// empty and we fall back to the module version recorded in the binary.
+var version = ""
+
+func versionString() string {
+	if version != "" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return strings.TrimPrefix(bi.Main.Version, "v")
+	}
+	return "dev"
+}
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -47,7 +60,7 @@ func run(args []string) error {
 	case "backup":
 		return cmdBackup(cfg, args[1:])
 	case "version", "--version", "-v":
-		fmt.Println("pilore", version)
+		fmt.Println("pilore", versionString())
 		return nil
 	case "-h", "--help", "help":
 		usage()
