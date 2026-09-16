@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
 # Regenerate THIRD_PARTY_NOTICES.md from the modules linked into the binary.
 set -eu
+export LC_ALL=C # deterministic sort order across machines
 cd "$(dirname "$0")/.."
 out=THIRD_PARTY_NOTICES.md
 {
