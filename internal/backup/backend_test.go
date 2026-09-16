@@ -160,6 +160,7 @@ func TestParseDestinationCancellationDoesNotCreateDir(t *testing.T) {
 func TestParseDestinationDirExpandsHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	backend, err := ParseDestination("~/backups/new")
 	if err != nil {
 		t.Fatal(err)

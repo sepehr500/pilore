@@ -58,17 +58,28 @@ type Source struct {
 // file, choosing the source whose Dir contains it.
 func (c *Config) Opener(file string) (string, []string) {
 	for _, s := range c.Sources {
-		if strings.HasPrefix(file, strings.TrimRight(s.Dir, string(filepath.Separator))+string(filepath.Separator)) {
+		if under(s.Dir, file) {
 			return s.Bin, append(append([]string{}, s.Args...), file)
 		}
 	}
 	return c.PiBin, []string{"--session", file}
 }
 
+// under reports whether file lives inside dir. Both are cleaned first so the
+// comparison is separator-agnostic; on Windows the paths may arrive with
+// either slash.
+func under(dir, file string) bool {
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(file))
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
 // SourceLabel names the source that owns a session file ("" if none).
 func (c *Config) SourceLabel(file string) string {
 	for _, s := range c.Sources {
-		if strings.HasPrefix(file, strings.TrimRight(s.Dir, string(filepath.Separator))+string(filepath.Separator)) {
+		if under(s.Dir, file) {
 			return s.Label
 		}
 	}
