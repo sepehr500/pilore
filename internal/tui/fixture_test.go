@@ -175,6 +175,10 @@ func TestRenderSynthetic(t *testing.T) {
 			if !strings.Contains(search, "Sprinkler") {
 				t.Errorf("search should surface the sprinkler session")
 			}
+			// Search mode must not hide one-shots that match the query.
+			if len(m.rows) < 6 {
+				t.Errorf("search should include matching one-shots, got %d rows", len(m.rows))
+			}
 
 			m.input.SetValue("")
 			m.searchSeq++

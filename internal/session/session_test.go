@@ -188,3 +188,56 @@ func TestParseOhMyPi(t *testing.T) {
 		t.Fatalf("basic fields: %+v", s)
 	}
 }
+
+func TestThinkingDoesNotTruncateProse(t *testing.T) {
+	bigThinking := strings.Repeat("pondering ", 1200) // > 8000 bytes
+	jsonl := `{"type":"session","version":3,"id":"t1","timestamp":"2030-01-01T09:00:00.000Z","cwd":"/home/u/proj"}` + "\n" +
+		`{"type":"message","id":"a1","timestamp":"2030-01-01T09:00:10.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"` + bigThinking + `"},{"type":"text","text":"Final answer: enable WAL mode."},{"type":"toolCall","id":"c1","name":"edit","arguments":{"path":"db.go"}}]}}` + "\n"
+	s, err := Parse(strings.NewReader(jsonl))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Turns) != 1 {
+		t.Fatalf("turns: %+v", s.Turns)
+	}
+	if !strings.Contains(s.Turns[0].Text, "Final answer: enable WAL mode.") {
+		t.Fatalf("prose was truncated by thinking: %q", s.Turns[0].Text[:min(120, len(s.Turns[0].Text))])
+	}
+	if !strings.Contains(s.Turns[0].Text, "toolCall edit") {
+		t.Fatalf("toolCall was truncated by thinking")
+	}
+	if s.Turns[0].Prose != "Final answer: enable WAL mode." {
+		t.Fatalf("Prose field: %q", s.Turns[0].Prose)
+	}
+}
+
+func TestPastNamesPreservedWithoutSpammingNameTurns(t *testing.T) {
+	jsonl := strings.Join([]string{
+		`{"type":"session","version":3,"id":"n1","timestamp":"2030-01-01T09:00:00.000Z","cwd":"/home/u/proj"}`,
+		`{"type":"session_info","id":"i1","timestamp":"2030-01-01T09:01:00.000Z","name":"Draft One"}`,
+		`{"type":"session_info","id":"i2","timestamp":"2030-01-01T09:02:00.000Z","name":"Draft Two"}`,
+		`{"type":"session_info","id":"i3","timestamp":"2030-01-01T09:03:00.000Z","name":"Final Title"}`,
+	}, "\n") + "\n"
+	s, err := Parse(strings.NewReader(jsonl))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Name != "Final Title" {
+		t.Fatalf("Name = %q", s.Name)
+	}
+	if len(s.PastNames) != 2 || s.PastNames[0] != "Draft One" || s.PastNames[1] != "Draft Two" {
+		t.Fatalf("PastNames = %v", s.PastNames)
+	}
+	nameTurns := 0
+	for _, tr := range s.Turns {
+		if tr.Role == RoleName {
+			nameTurns++
+			if tr.Text != "Final Title" {
+				t.Fatalf("unexpected RoleName turn: %q", tr.Text)
+			}
+		}
+	}
+	if nameTurns != 1 {
+		t.Fatalf("expected 1 RoleName turn, got %d", nameTurns)
+	}
+}

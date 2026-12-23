@@ -76,8 +76,19 @@ func (w Weights) Stats(userTS []int64, compactions int, starred bool, now time.T
 	st.FirstUser, st.LastUser = ms(userTS[0]), ms(userTS[len(userTS)-1])
 	st.Visits = len(w.Visits(userTS))
 	st.SpanDays = st.LastUser.Sub(st.FirstUser).Hours() / 24
-	st.OneShot = st.Visits == 1 && len(userTS) <= w.OneShotTurns && !starred
+	st.OneShot = st.Visits == 1 && len(userTS) <= w.OneShotTurns && compactions == 0 && !starred
 	st.Importance = w.Importance(st.Visits, len(userTS), compactions, st.SpanDays, starred, now.Sub(st.LastUser))
+	return st
+}
+
+// StatsFor computes Stats taking total message volume into account so deep
+// single-prompt agent runs (e.g. 50+ assistant/tool messages) are not
+// misclassified as throwaway one-shots.
+func (w Weights) StatsFor(userTS []int64, messages, compactions int, starred bool, now time.Time) Stats {
+	st := w.Stats(userTS, compactions, starred, now)
+	if st.OneShot && messages > max(12, w.OneShotTurns*4) {
+		st.OneShot = false
+	}
 	return st
 }
 

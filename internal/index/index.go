@@ -25,7 +25,7 @@ import (
 	"github.com/sepehr500/pilore/internal/session"
 )
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 const schema = `
 CREATE TABLE sessions (
@@ -50,13 +50,27 @@ CREATE TABLE sessions (
 );
 CREATE INDEX sessions_modified ON sessions(modified_ms DESC);
 
+-- Session-level weighted FTS5 index (rowid = sessions.seq). Multi-term queries
+-- match across turns, titles, project paths, and files with per-column BM25
+-- weights and no turn-row truncation limit.
+CREATE VIRTUAL TABLE session_docs USING fts5(
+  title,
+  project,
+  user_text,
+  summary,
+  files_cmds,
+  assistant_text,
+  tool_text,
+  tokenize = 'porter unicode61 remove_diacritics 2'
+);
+
 -- turns.rowid = seq<<24 | line, so every per-session operation is a cheap
 -- rowid range and no per-turn file column is needed.
 CREATE VIRTUAL TABLE turns USING fts5(
   text,
   role UNINDEXED,
   ts   UNINDEXED,
-  tokenize = 'unicode61 remove_diacritics 2'
+  tokenize = 'porter unicode61 remove_diacritics 2'
 );
 
 CREATE TABLE files (
@@ -115,8 +129,9 @@ func open(path string) (*Index, error) {
 	}
 	if version != schemaVersion {
 		if _, err := db.Exec(`
-			DROP TABLE IF EXISTS turns; DROP TABLE IF EXISTS files;
-			DROP TABLE IF EXISTS commands; DROP TABLE IF EXISTS sessions;`); err != nil {
+			DROP TABLE IF EXISTS session_docs; DROP TABLE IF EXISTS turns;
+			DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS commands;
+			DROP TABLE IF EXISTS sessions;`); err != nil {
 			db.Close()
 			return nil, err
 		}
@@ -327,6 +342,9 @@ func rowidRange(seq int64) (lo, hi int64) {
 
 func clearSession(tx *sql.Tx, seq int64) error {
 	lo, hi := rowidRange(seq)
+	if _, err := tx.Exec("DELETE FROM session_docs WHERE rowid = ?", seq); err != nil {
+		return err
+	}
 	if _, err := tx.Exec("DELETE FROM turns WHERE rowid BETWEEN ? AND ?", lo, hi); err != nil {
 		return err
 	}
@@ -401,6 +419,14 @@ func (ix *Index) upsert(f diskFile, s *session.Session) error {
 		if seq, err = res.LastInsertId(); err != nil {
 			return err
 		}
+	}
+
+	doc := buildSessionDoc(s)
+	if _, err := tx.Exec(`
+		INSERT INTO session_docs (rowid, title, project, user_text, summary, files_cmds, assistant_text, tool_text)
+		VALUES (?,?,?,?,?,?,?,?)`,
+		seq, doc.title, doc.project, doc.userText, doc.summary, doc.filesCmds, doc.assistantText, doc.toolText); err != nil {
+		return err
 	}
 
 	ins, err := tx.Prepare("INSERT INTO turns (rowid, text, role, ts) VALUES (?,?,?,?)")

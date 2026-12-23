@@ -58,7 +58,7 @@ func buildGroups(rows []row, metas []*index.Meta, stars map[string]bool, w score
 		}
 	}
 	for _, m := range metas {
-		if g := byKey[m.CWD]; g != nil && w.Stats(m.UserTS, m.Compactions, stars[m.File], now).OneShot {
+		if g := byKey[m.CWD]; g != nil && w.StatsFor(m.UserTS, m.Messages, m.Compactions, stars[m.File], now).OneShot {
 			g.oneShots++
 		}
 	}

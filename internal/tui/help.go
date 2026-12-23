@@ -32,12 +32,13 @@ func (m *Model) viewHelpScreen(w, h int) []string {
 		row("▾ ▸", "project group, open / folded"),
 		"",
 		head("IN SEARCH MODE"),
-		row("terms", "how many of your words the session contains (2/3)"),
+		row("terms", "how many of your words the session contains (2/3); matches span all turns, title, project & files"),
 		row("hits Y/P/T", "matching turns, split by who said it: You / Pi / Tool output"),
-		row("relevance", "phrase in a turn or word in the title ranks first; tool-only hits rank last"),
+		row("relevance", "title, project, and user turns rank highest; tool-only hits rank lowest"),
+		row("filters", `p:proj  f:file  in:title|user|chat|pi|tool  after:7d  before:2026-11  "exact"  -exclude`),
 		"",
 		head("WHAT'S HIDDEN"),
-		row("one-shots", "1 visit and ≤3 turns — throwaways. ^N shows them; starred ones always show"),
+		row("one-shots", "1 visit, ≤3 turns, and ≤12 messages — hidden in browse mode (^N shows); search shows everything"),
 		row("importance", "default sort: visits + turns + compactions + span, decayed by recency"),
 	}
 
@@ -62,7 +63,7 @@ func (m *Model) viewHelpScreen(w, h int) []string {
 		head("ELSEWHERE"),
 		row("sources", "pi and oh-my-pi sessions are indexed together when both exist; ↵ resumes with the right binary"),
 		row("pilore backup", "snapshot to a dir or s3:// — status · list · verify · restore · keygen"),
-		row("pilore search", "raw full-text hits from the shell (bm25 order, no behavioural ranking)"),
+		row("pilore search", "ranked search from the shell (-n, -p, --since, --user, --sort, --json, --no-refresh)"),
 		row("config", "~/.config/pilore/config.toml — weights, one-shot threshold, backup, animations = false"),
 	}
 

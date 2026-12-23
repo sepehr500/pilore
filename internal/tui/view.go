@@ -119,11 +119,7 @@ func (m *Model) headerRight() string {
 		return fmt.Sprintf("%s indexing %d/%d", m.theme.Accent.Render(spinner(time.Now())), m.progress.Done, m.progress.Total)
 	}
 	if m.hits != nil {
-		s := fmt.Sprintf("%d of %d active match", len(m.rows), len(m.metas)-m.browseHidden())
-		if m.hidden > 0 {
-			s += fmt.Sprintf(" · %d one-shot matches hidden (^N)", m.hidden)
-		}
-		return s
+		return fmt.Sprintf("%d of %d sessions match", len(m.rows), len(m.metas))
 	}
 	s := fmt.Sprintf("%d active", len(m.rows))
 	if m.hidden > 0 {
@@ -133,14 +129,6 @@ func (m *Model) headerRight() string {
 		s += " · " + m.status
 	}
 	return s
-}
-
-// browseHidden is the one-shot count in browse mode regardless of current mode.
-func (m *Model) browseHidden() int {
-	if m.showOneShots {
-		return 0
-	}
-	return countOneShots(m.metas, nil, m.stars, m.weights, m.now)
 }
 
 func (m *Model) viewControls() string {
@@ -428,14 +416,17 @@ func (m *Model) viewRow(r *row, selected bool, ln lanes, topFile string, w int) 
 	}
 
 	if ln.search && r.hit != nil {
-		terms := fmt.Sprintf("%d/%d", r.hit.TermsHit, r.hit.TermCount)
+		terms := "—"
+		if r.hit.TermCount > 0 {
+			terms = fmt.Sprintf("%d/%d", r.hit.TermsHit, r.hit.TermCount)
+		}
 		hits := fmt.Sprintf("Y%d/P%d/T%d", r.hit.ByRole["user"], r.hit.ByRole["assistant"], r.hit.ByRole["toolResult"])
 		ts := dim
-		if r.hit.TermsHit == r.hit.TermCount {
+		if r.hit.TermCount > 0 && r.hit.TermsHit == r.hit.TermCount {
 			ts = num
 		}
 		b.WriteString(gap() + ts.Render(rfit(terms, laneTerms)) + base.Render(" "))
-		if r.hit.ByRole["user"] > 0 {
+		if r.hit.ByRole["user"] > 0 || r.hit.NameHit {
 			b.WriteString(user.Render(fit(hits, laneHits)))
 		} else {
 			b.WriteString(dim.Render(fit(hits, laneHits)))

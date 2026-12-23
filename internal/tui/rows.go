@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"math"
 	"sort"
 	"strings"
 	"time"
@@ -50,13 +49,14 @@ func (k sortKey) label(searching bool) string {
 }
 
 // buildRows derives the visible rows from the metadata (and hits when
-// searching), applies the one-shot filter and sorts.
+// searching), applies the one-shot filter in browse mode and sorts.
+// Search mode never hides matching sessions as one-shots.
 func buildRows(metas []*index.Meta, hits []*index.Hit, stars map[string]bool, w score.Weights, key sortKey, showOneShots bool, now time.Time) []row {
 	var rows []row
 	if hits == nil {
 		rows = make([]row, 0, len(metas))
 		for _, m := range metas {
-			st := w.Stats(m.UserTS, m.Compactions, stars[m.File], now)
+			st := w.StatsFor(m.UserTS, m.Messages, m.Compactions, stars[m.File], now)
 			if st.OneShot && !showOneShots {
 				continue
 			}
@@ -67,24 +67,13 @@ func buildRows(metas []*index.Meta, hits []*index.Hit, stars map[string]bool, w 
 		for _, m := range metas {
 			bySeq[m.Seq] = m
 		}
-		// Normalise bm25: ranks are negative, lower is better.
-		best := 0.0
-		for _, h := range hits {
-			if h.BestRank < best {
-				best = h.BestRank
-			}
-		}
 		for _, h := range hits {
 			m := bySeq[h.Seq]
 			if m == nil {
 				continue
 			}
-			st := w.Stats(m.UserTS, m.Compactions, stars[m.File], now)
-			if st.OneShot && !showOneShots {
-				continue
-			}
-			rel := relevance(h, best)
-			rows = append(rows, row{meta: m, stats: st, starred: stars[m.File], hit: h, relevance: rel})
+			st := w.StatsFor(m.UserTS, m.Messages, m.Compactions, stars[m.File], now)
+			rows = append(rows, row{meta: m, stats: st, starred: stars[m.File], hit: h, relevance: h.Relevance})
 		}
 	}
 	for i := range rows {
@@ -97,46 +86,6 @@ func buildRows(metas []*index.Meta, hits []*index.Hit, stars map[string]bool, w 
 		return rows[i].stats.LastUser.After(rows[j].stats.LastUser)
 	})
 	return rows
-}
-
-// relevance maps a hit to [0,1].
-//
-// Evidence, strongest first: the query appears as a phrase; a term is in the
-// session name; the user's own words matched. Then bm25 quality, match
-// depth and term coverage refine it. Tool-output-only matches are weak, and
-// a couple of assistant mentions buried in a huge session count for little.
-func relevance(h *index.Hit, best float64) float64 {
-	quality := 0.5
-	if best < 0 {
-		quality = 0.3 + 0.7*(h.BestRank/best)
-	}
-	depth := math.Min(1, 0.35+0.18*math.Log2(1+float64(h.Matches)))
-	coverage := 1.0
-	if h.TermCount > 0 {
-		coverage = 0.5 + 0.5*float64(h.TermsHit)/float64(h.TermCount)
-	}
-	rel := quality * depth * coverage
-
-	chat := h.ByRole["user"] + h.ByRole["name"] + h.ByRole["compaction"]
-	switch {
-	case chat > 0:
-		rel *= 1.3
-	case h.ByRole["assistant"] == 0:
-		rel *= 0.5 // tool output only
-	default:
-		// Assistant-only: scale by how much of the conversation is involved.
-		rel *= 0.6
-	}
-	if h.TermCount > 1 && !h.Phrase {
-		rel *= 0.6 // terms co-occur but not as the phrase typed
-	}
-	if h.Phrase && h.TermCount > 1 {
-		rel = math.Max(rel, 0.75)
-	}
-	if h.NameHit {
-		rel = math.Max(rel, 0.95)
-	}
-	return math.Min(1, rel)
 }
 
 func rowScore(r *row, key sortKey, now time.Time) float64 {
@@ -163,9 +112,7 @@ func rowScore(r *row, key sortKey, now time.Time) float64 {
 		if r.hit == nil {
 			return r.stats.Importance
 		}
-		// Relevance leads; importance breaks ties on a log scale so an 8×
-		// importance gap cannot overturn a clear relevance difference.
-		return r.relevance * (1 + math.Log1p(r.stats.Importance))
+		return index.BlendScore(r.relevance, r.stats.Importance)
 	}
 }
 
@@ -183,24 +130,15 @@ func weekCounts(ts []int64, now time.Time) (this, last int) {
 	return
 }
 
-// countOneShots reports how many sessions the noise filter hides (browse
-// mode) or how many matching one-shots are hidden (search mode).
+// countOneShots reports how many sessions the noise filter hides in browse
+// mode. Search mode never hides matching sessions.
 func countOneShots(metas []*index.Meta, hits []*index.Hit, stars map[string]bool, w score.Weights, now time.Time) int {
+	if hits != nil {
+		return 0
+	}
 	n := 0
-	if hits == nil {
-		for _, m := range metas {
-			if w.Stats(m.UserTS, m.Compactions, stars[m.File], now).OneShot {
-				n++
-			}
-		}
-		return n
-	}
-	bySeq := make(map[int64]*index.Meta, len(metas))
 	for _, m := range metas {
-		bySeq[m.Seq] = m
-	}
-	for _, h := range hits {
-		if m := bySeq[h.Seq]; m != nil && w.Stats(m.UserTS, m.Compactions, stars[m.File], now).OneShot {
+		if w.StatsFor(m.UserTS, m.Messages, m.Compactions, stars[m.File], now).OneShot {
 			n++
 		}
 	}

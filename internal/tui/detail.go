@@ -31,7 +31,7 @@ type exchange struct {
 
 const detailExchanges = 3
 
-func fetchDetail(ix *index.Index, w score.Weights, r *row, terms []string, hitCursor, want int) *detailData {
+func fetchDetail(ix *index.Index, w score.Weights, r *row, query string, hitCursor, want int) *detailData {
 	if want < 3 {
 		want = 3
 	}
@@ -41,18 +41,24 @@ func fetchDetail(ix *index.Index, w score.Weights, r *row, terms []string, hitCu
 	d.files, _ = ix.Files(r.meta.Seq)
 	d.commands, _ = ix.Commands(r.meta.Seq)
 
-	if r.hit != nil && len(r.hit.Lines) > 0 {
-		d.matchTotal = len(r.hit.Lines)
-		// Prefer chat turns over tool output when choosing which hits to show.
-		lines := preferChat(ix, r.meta.Seq, r.hit.Lines)
-		start := hitCursor
-		if start > len(lines)-want {
-			start = max(0, len(lines)-want)
+	if r.hit != nil {
+		matchLines := r.hit.Lines
+		if len(matchLines) == 0 && query != "" {
+			matchLines = ix.SessionMatchLines(r.meta.Seq, query)
 		}
-		end := min(len(lines), start+want)
-		d.matchFirst = start
-		d.matched, _ = ix.TurnsAt(r.meta.Seq, lines[start:end])
-		return d
+		if len(matchLines) > 0 {
+			d.matchTotal = len(matchLines)
+			// Prefer chat turns over tool output when choosing which hits to show.
+			lines := preferChat(ix, r.meta.Seq, matchLines)
+			start := hitCursor
+			if start > len(lines)-want {
+				start = max(0, len(lines)-want)
+			}
+			end := min(len(lines), start+want)
+			d.matchFirst = start
+			d.matched, _ = ix.TurnsAt(r.meta.Seq, lines[start:end])
+			return d
+		}
 	}
 
 	// Browse: last user→assistant exchange of each of the most recent visits.
@@ -176,7 +182,11 @@ func (m *Model) viewDetail(w, h int) []string {
 		add(fmt.Sprintf("%s %s %s", fit(f.Name, 12), th.Text.Render(rfit(f.Value, 5)), th.Dim.Render("· "+f.Label)))
 	}
 	if r.hit != nil {
-		add(th.Dim.Render(fit(fmt.Sprintf("%.1f importance × %.2f relevance (%d/%d terms)", r.stats.Importance, r.relevance, r.hit.TermsHit, r.hit.TermCount), w)))
+		if r.hit.TermCount > 0 {
+			add(th.Dim.Render(fit(fmt.Sprintf("%.1f importance × %.2f relevance (%d/%d terms)", r.stats.Importance, r.relevance, r.hit.TermsHit, r.hit.TermCount), w)))
+		} else {
+			add(th.Dim.Render(fit(fmt.Sprintf("%.1f importance · filter match", r.stats.Importance), w)))
+		}
 	}
 	add("")
 
@@ -245,11 +255,7 @@ func (m *Model) viewDetail(w, h int) []string {
 func (m *Model) viewConversation(d *detailData, r *row, w, h int) []string {
 	th := m.theme
 	var out []string
-	if r.hit != nil {
-		if len(d.matched) == 0 {
-			out = append(out, th.Header.Render("CONVERSATION · matched turns"), th.Dim.Render("(matches are in tool output only)"))
-			return out
-		}
+	if r.hit != nil && len(d.matched) > 0 {
 		hdr := th.Header.Render("CONVERSATION · matched turns")
 		pos := th.Dim.Render(fmt.Sprintf("%d–%d of %d · ⇥ step", d.matchFirst+1, d.matchFirst+len(d.matched), d.matchTotal))
 		out = append(out, hdr+strings.Repeat(" ", max(1, w-width(hdr)-width(pos)))+pos)
@@ -365,7 +371,7 @@ func styleLines(lines []string, st interface{ Render(...string) string }) []stri
 // highlightTerms styles occurrences of the current query terms in s.
 // Plain-text only: called before any other styling is applied to s.
 func (m *Model) highlightTerms(s string, base, hl interface{ Render(...string) string }) string {
-	terms := index.Terms(m.query)
+	terms := index.ParseQuery(m.query).HighlightTerms()
 	if len(terms) == 0 {
 		return base.Render(s)
 	}

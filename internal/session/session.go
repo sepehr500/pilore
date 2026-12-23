@@ -45,6 +45,12 @@ type Turn struct {
 	Role string
 	Text string
 	TS   time.Time
+
+	// Sub-parts populated for RoleAssistant so the session-level index can
+	// weight prose separately from toolCall arguments and thinking blocks.
+	Prose    string
+	ToolText string
+	Thinking string
 }
 
 // FileRef is a file touched by a read/edit/write tool call.
@@ -65,6 +71,7 @@ type Session struct {
 	File          string
 	ID            string
 	Name          string
+	PastNames     []string // earlier titles before the final Name, deduplicated
 	CWD           string
 	ParentSession string
 
@@ -154,6 +161,7 @@ func Parse(r io.Reader) (*Session, error) {
 	files := map[string]*FileRef{}
 	cmds := map[string]int{}
 	models := map[string]bool{}
+	var nameState nameTracker
 	var lastTS time.Time
 	line := 0
 
@@ -170,11 +178,20 @@ func Parse(r io.Reader) (*Session, error) {
 				if ts, ok := parseTS(e.Timestamp); ok && ts.After(lastTS) {
 					lastTS = ts
 				}
-				s.consume(line, &e, files, cmds, models)
+				s.consume(line, &e, files, cmds, models, &nameState)
 			}
 		}
 		if err != nil {
 			break // io.EOF or a read error after the last line
+		}
+	}
+
+	if s.Name != "" {
+		s.Turns = append(s.Turns, Turn{Line: nameState.line, Role: RoleName, Text: truncate(s.Name, ChatTextCap)})
+		for _, prev := range nameState.history {
+			if prev != s.Name {
+				s.PastNames = append(s.PastNames, prev)
+			}
 		}
 	}
 
@@ -188,7 +205,13 @@ func Parse(r io.Reader) (*Session, error) {
 	return s, nil
 }
 
-func (s *Session) consume(line int, e *entry, files map[string]*FileRef, cmds map[string]int, models map[string]bool) {
+type nameTracker struct {
+	line    int
+	seen    map[string]bool
+	history []string
+}
+
+func (s *Session) consume(line int, e *entry, files map[string]*FileRef, cmds map[string]int, models map[string]bool, names *nameTracker) {
 	switch e.Type {
 	case "session":
 		s.ID, s.CWD, s.ParentSession = e.ID, e.CWD, e.ParentSession
@@ -196,12 +219,12 @@ func (s *Session) consume(line int, e *entry, files map[string]*FileRef, cmds ma
 			s.Created = ts
 		}
 		if e.Title != "" && s.Name == "" { // omp puts the initial title on the header
-			s.setName(line, e.Title)
+			s.setName(line, e.Title, names)
 		}
 	case "session_info": // pi
-		s.setName(line, e.Name)
+		s.setName(line, e.Name, names)
 	case "title", "title_change": // oh-my-pi: fixed-width first-line slot, and per-rename entries
-		s.setName(line, e.Title)
+		s.setName(line, e.Title, names)
 	case "compaction", "branch_summary":
 		if e.Type == "compaction" {
 			s.Compactions++
@@ -218,14 +241,24 @@ func (s *Session) consume(line int, e *entry, files map[string]*FileRef, cmds ma
 	}
 }
 
-// setName records a (re)name; the last one wins and each is searchable.
-func (s *Session) setName(line int, name string) {
+// setName records a (re)name; the last one wins as s.Name and earlier titles
+// are preserved in PastNames so auto-renames don't spam RoleName turns.
+func (s *Session) setName(line int, name string, names *nameTracker) {
 	name = Collapse(name)
 	if name == "" || name == s.Name {
 		return
 	}
+	if s.Name != "" {
+		if names.seen == nil {
+			names.seen = map[string]bool{}
+		}
+		if !names.seen[s.Name] {
+			names.seen[s.Name] = true
+			names.history = append(names.history, s.Name)
+		}
+	}
 	s.Name = name
-	s.Turns = append(s.Turns, Turn{Line: line, Role: RoleName, Text: truncate(name, ChatTextCap)})
+	names.line = line
 }
 
 func (s *Session) consumeMessage(line int, e *entry, files map[string]*FileRef, cmds map[string]int, models map[string]bool) {
@@ -262,9 +295,21 @@ func (s *Session) consumeMessage(line int, e *entry, files map[string]*FileRef, 
 			s.Cost += m.Usage.Cost.Total
 		}
 		extractToolCalls(m.Content, files, cmds)
-		text := Collapse(ContentText(m.Content, true))
+		prose, tc, thinking := ExtractAssistantParts(m.Content)
+		prose = Collapse(prose)
+		tc = Collapse(tc)
+		thinking = Collapse(thinking)
+		text := joinBudgeted(ChatTextCap, prose, tc, thinking)
 		if text != "" {
-			s.Turns = append(s.Turns, Turn{Line: line, Role: RoleAssistant, Text: truncate(text, ChatTextCap), TS: ts})
+			s.Turns = append(s.Turns, Turn{
+				Line:     line,
+				Role:     RoleAssistant,
+				Text:     text,
+				TS:       ts,
+				Prose:    truncate(prose, ChatTextCap),
+				ToolText: truncate(tc, ToolTextCap*2),
+				Thinking: truncate(thinking, ChatTextCap/2),
+			})
 		}
 	case RoleToolResult:
 		text := Collapse(ContentText(m.Content, false))
@@ -279,53 +324,91 @@ func (s *Session) consumeMessage(line int, e *entry, files map[string]*FileRef, 
 // ---------------------------------------------------------------------------
 
 // ContentText flattens message content (string or part array) to text.
-// With details=true, thinking and toolCall parts are included (used for
-// assistant turns so tool invocations are searchable).
+// With details=true, thinking and toolCall parts are included after prose so
+// long thinking blocks never truncate the actual reply.
 func ContentText(raw json.RawMessage, details bool) string {
+	prose, tc, thinking := ExtractAssistantParts(raw)
+	if !details {
+		return prose
+	}
+	var out []string
+	for _, s := range []string{prose, tc, thinking} {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return strings.Join(out, "\n\n")
+}
+
+// ExtractAssistantParts splits message content into prose (text + image),
+// toolCall invocations, and thinking blocks.
+func ExtractAssistantParts(raw json.RawMessage) (prose, toolCalls, thinking string) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
-		return ""
+		return "", "", ""
 	}
 	if raw[0] == '"' {
 		var s string
 		if json.Unmarshal(raw, &s) == nil {
-			return stripControl(s)
+			return stripControl(s), "", ""
 		}
-		return ""
+		return "", "", ""
 	}
 	if raw[0] != '[' {
-		return ""
+		return "", "", ""
 	}
 	var parts []part
 	if json.Unmarshal(raw, &parts) != nil {
-		return ""
+		return "", "", ""
 	}
-	var b strings.Builder
-	for _, p := range parts {
-		var t string
-		switch p.Type {
-		case "text":
-			t = p.Text
-		case "thinking":
-			if details {
-				t = p.Thinking
-			}
-		case "toolCall":
-			if details {
-				t = "toolCall " + p.Name + " " + string(p.Arguments)
-			}
-		case "image":
-			t = "[image]"
-		}
-		if t == "" {
-			continue
+	var pb, tb, hb strings.Builder
+	appendPart := func(b *strings.Builder, s string) {
+		if s == "" {
+			return
 		}
 		if b.Len() > 0 {
 			b.WriteString("\n\n")
 		}
-		b.WriteString(t)
+		b.WriteString(s)
 	}
-	return stripControl(b.String())
+	for _, p := range parts {
+		switch p.Type {
+		case "text":
+			appendPart(&pb, p.Text)
+		case "image":
+			appendPart(&pb, "[image]")
+		case "toolCall":
+			appendPart(&tb, "toolCall "+p.Name+" "+string(p.Arguments))
+		case "thinking":
+			appendPart(&hb, p.Thinking)
+		}
+	}
+	return stripControl(pb.String()), stripControl(tb.String()), stripControl(hb.String())
+}
+
+// joinBudgeted joins non-empty priority-ordered sections within cap bytes,
+// guaranteeing earlier sections (prose) are never crowded out by later ones
+// (thinking).
+func joinBudgeted(capBytes int, parts ...string) string {
+	var b strings.Builder
+	for _, p := range parts {
+		if p == "" {
+			continue
+		}
+		rem := capBytes - b.Len()
+		if rem <= 0 {
+			break
+		}
+		if b.Len() > 0 {
+			if rem <= 1 {
+				break
+			}
+			b.WriteByte(' ')
+			rem--
+		}
+		b.WriteString(truncate(p, rem))
+	}
+	return b.String()
 }
 
 var fileTools = map[string]string{"read": "read", "edit": "edit", "write": "write"}

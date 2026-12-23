@@ -43,6 +43,16 @@ func TestStatsAndImportance(t *testing.T) {
 	if Default.Stats([]int64{at(h(1))}, 0, true, now).OneShot {
 		t.Fatal("starred one-shot must not be hidden")
 	}
+	// Deep single-prompt sessions (high message count or compaction) are not one-shots.
+	if Default.StatsFor([]int64{at(h(1))}, 50, 0, false, now).OneShot {
+		t.Fatal("50-message single-prompt session must not be a one-shot")
+	}
+	if Default.StatsFor([]int64{at(h(1))}, 4, 1, false, now).OneShot {
+		t.Fatal("compacted session must not be a one-shot")
+	}
+	if !Default.StatsFor([]int64{at(h(1))}, 4, 0, false, now).OneShot {
+		t.Fatal("tiny 4-message session should still be a one-shot")
+	}
 	// Recency: same stats, a year old, is worth the floor multiplier.
 	fresh := Default.Importance(5, 50, 1, 10, false, 0)
 	old := Default.Importance(5, 50, 1, 10, false, 365*24*time.Hour)

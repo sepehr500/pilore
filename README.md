@@ -43,8 +43,8 @@ Single-letter keys work in command mode (after `esc`); the `ctrl` forms work whi
 
 **Views**
 
-- **Activity** — the default. Every non-trivial session, importance-sorted, sparkline + metrics, preview on the right. One-shots (1 visit, ≤3 turns) are hidden until `^N`.
-- **Drill-down** — type a query. Rows gain `terms` (how many of your words matched) and `hits Y/P/T` (matching turns by You / Pi / Tool). Phrase and title matches are weighted highest, tool-output-only matches lowest, with importance breaking ties.
+- **Activity** — the default. Every non-trivial session, importance-sorted, sparkline + metrics, preview on the right. Throwaway one-shots (1 visit, ≤3 turns, ≤12 messages) are hidden in browse mode until `^N`.
+- **Drill-down** — type a query. Matches span all turns, session titles, project paths, touched files, and commands with Porter stemming and camelCase/snake_case splitting, and never hide matching one-shots. Supports inline filters (`p:proj`, `f:file`, `in:title|user|chat|pi|tool`, `after:7d`, `before:2026-11`, `"exact phrase"`, `-exclude`). Rows show `terms` and `hits Y/P/T` (You / Pi / Tool output). Title, project, and user hits rank highest; tool-output-only hits rank lowest, with importance breaking ties.
 
   <img src="assets/screenshot-search.png" width="900" alt="pilore drill-down: search results with term coverage and per-role hit counts, matched turns highlighted in the preview">
 - **Grouped** (`g`) — projects as headers with summed sparklines; selecting a header shows a project dashboard (cost by model family — split evenly when a session used several — files touched across sessions, commands run most).
@@ -55,7 +55,7 @@ Single-letter keys work in command mode (after `esc`); the `ctrl` forms work whi
 ```sh
 pilore index              # refresh the index, print stats
 pilore top -n 20          # most important sessions
-pilore search <query>     # raw full-text hits, bm25 order, top 15 — the TUI adds behavioural ranking
+pilore search <query>     # ranked search (-n, -p, -f, --since, --in, --user, --sort, --json, --no-refresh)
 ```
 
 ## Backup

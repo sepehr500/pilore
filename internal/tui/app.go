@@ -621,11 +621,11 @@ func (m *Model) loadDetail() tea.Cmd {
 	}
 	lastDetailFile = r.meta.File
 	m.detail = nil
-	ix, weights, terms, hitCursor, rr := m.ix, m.weights, index.Terms(m.query), m.hitCursor, *r
+	ix, weights, query, hitCursor, rr := m.ix, m.weights, m.query, m.hitCursor, *r
 	// Roughly a third of the pane below the fixed sections, ~3 lines per turn.
 	want := (m.height - 22) / 4
 	return func() tea.Msg {
-		return detailMsg{file: rr.meta.File, data: fetchDetail(ix, weights, &rr, terms, hitCursor, want)}
+		return detailMsg{file: rr.meta.File, data: fetchDetail(ix, weights, &rr, query, hitCursor, want)}
 	}
 }
 

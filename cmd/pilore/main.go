@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -74,11 +75,11 @@ func usage() {
 	fmt.Print(`pilore — browse, search and back up your pi sessions
 
 usage:
-  pilore                 open the TUI
-  pilore index           refresh the index and print stats
-  pilore top [-n 20]     print the most important sessions
-  pilore search <query>  full-text search from the command line
-  pilore backup ...      snapshot sessions to a directory or s3:// (see: pilore backup -h)
+  pilore                      open the TUI
+  pilore index [-rebuild]     refresh the index and print stats
+  pilore top [-n 20]          print the most important sessions
+  pilore search [flags] <q>   ranked search (-n, -p, -f, --since, --in, --user, --sort, --json)
+  pilore backup ...           snapshot sessions to a directory or s3:// (see: pilore backup -h)
 
 config: ~/.config/pilore/config.toml   data: ~/.local/share/pilore/
 press ? inside the TUI for the legend and key reference.
@@ -168,7 +169,7 @@ func cmdTop(cfg *config.Config, args []string) error {
 	}
 	var rows []row
 	for _, m := range metas {
-		st := w.Stats(m.UserTS, m.Compactions, false, now)
+		st := w.StatsFor(m.UserTS, m.Messages, m.Compactions, false, now)
 		if st.OneShot && !*all {
 			continue
 		}
@@ -195,41 +196,184 @@ func cmdTop(cfg *config.Config, args []string) error {
 }
 
 func cmdSearch(cfg *config.Config, args []string) error {
-	q := strings.Join(args, " ")
+	fs := flag.NewFlagSet("search", flag.ContinueOnError)
+	limit := fs.Int("n", 20, "max rows to print (0 = all)")
+	project := fs.String("p", "", "filter by project / cwd substring")
+	fileFilter := fs.String("f", "", "filter by touched file substring")
+	since := fs.String("since", "", "modified after (e.g. 7d, 2w, 2026-11-01)")
+	before := fs.String("before", "", "modified before (e.g. 2026-12-01)")
+	scope := fs.String("in", "", "restrict scope: title | user | chat | assistant | tool")
+	userOnly := fs.Bool("user", false, "shorthand for -in user")
+	sortBy := fs.String("sort", "blended", "sort order: blended | relevance | recent | importance")
+	noRefresh := fs.Bool("no-refresh", false, "skip incremental index refresh")
+	asJSON := fs.Bool("json", false, "output JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	var parts []string
+	if *project != "" {
+		parts = append(parts, "p:"+*project)
+	}
+	if *fileFilter != "" {
+		parts = append(parts, "f:"+*fileFilter)
+	}
+	if *since != "" {
+		parts = append(parts, "after:"+*since)
+	}
+	if *before != "" {
+		parts = append(parts, "before:"+*before)
+	}
+	if *userOnly {
+		parts = append(parts, "in:user")
+	} else if *scope != "" {
+		parts = append(parts, "in:"+*scope)
+	}
+	parts = append(parts, fs.Args()...)
+	q := strings.TrimSpace(strings.Join(parts, " "))
 	if q == "" {
 		return fmt.Errorf("search: query required")
 	}
-	ix, err := openIndex(cfg, false)
+
+	ix, err := openIndex(cfg, !*noRefresh)
 	if err != nil {
 		return err
 	}
 	defer ix.Close()
+
+	stars := map[string]bool{}
+	if st, err := store.Open(cfg.StorePath()); err == nil {
+		if sm, err := st.Stars(); err == nil {
+			stars = sm
+		}
+		st.Close()
+	}
+
 	start := time.Now()
 	hits, err := ix.Search(q)
 	if err != nil {
 		return err
 	}
-	metas, _ := ix.Sessions()
-	bySeq := map[int64]*index.Meta{}
+	metas, err := ix.Sessions()
+	if err != nil {
+		return err
+	}
+	bySeq := make(map[int64]*index.Meta, len(metas))
 	for _, m := range metas {
 		bySeq[m.Seq] = m
 	}
-	fmt.Printf("%d sessions match in %s\n\n", len(hits), time.Since(start).Round(time.Millisecond))
-	for i, h := range hits {
-		if i >= 15 {
-			break
-		}
+
+	w := cfg.ScoreWeights()
+	now := time.Now()
+	type rankedHit struct {
+		hit   *index.Hit
+		meta  *index.Meta
+		stats score.Stats
+		score float64
+	}
+	ranked := make([]rankedHit, 0, len(hits))
+	for _, h := range hits {
 		m := bySeq[h.Seq]
 		if m == nil {
 			continue
 		}
+		st := w.StatsFor(m.UserTS, m.Messages, m.Compactions, stars[m.File], now)
+		var sc float64
+		switch strings.ToLower(*sortBy) {
+		case "relevance":
+			sc = h.Relevance*1000 + float64(h.Matches)
+		case "recent":
+			sc = float64(m.Modified.UnixMilli())
+		case "importance":
+			sc = st.Importance
+		default:
+			sc = index.BlendScore(h.Relevance, st.Importance)
+		}
+		ranked = append(ranked, rankedHit{hit: h, meta: m, stats: st, score: sc})
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		if ranked[i].score != ranked[j].score {
+			return ranked[i].score > ranked[j].score
+		}
+		return ranked[i].meta.Modified.After(ranked[j].meta.Modified)
+	})
+
+	elapsed := time.Since(start).Round(time.Millisecond)
+	show := ranked
+	if *limit > 0 && len(show) > *limit {
+		show = show[:*limit]
+	}
+	for _, r := range show {
+		if len(r.hit.Snippets) == 0 && r.hit.TermCount > 0 {
+			if s := ix.SessionSnippet(r.meta.Seq, q); s != "" {
+				r.hit.Snippets = []string{s}
+			}
+		}
+	}
+
+	if *asJSON {
+		type jsonHit struct {
+			File       string         `json:"file"`
+			ID         string         `json:"id"`
+			Title      string         `json:"title"`
+			Project    string         `json:"project"`
+			CWD        string         `json:"cwd"`
+			Modified   string         `json:"modified"`
+			UserTurns  int            `json:"user_turns"`
+			Messages   int            `json:"messages"`
+			Cost       float64        `json:"cost"`
+			Relevance  float64        `json:"relevance"`
+			Importance float64        `json:"importance"`
+			Score      float64        `json:"score"`
+			TermsHit   int            `json:"terms_hit"`
+			TermCount  int            `json:"term_count"`
+			Matches    int            `json:"matches"`
+			ByRole     map[string]int `json:"by_role"`
+			Snippet    string         `json:"snippet,omitempty"`
+		}
+		out := make([]jsonHit, 0, len(show))
+		for _, r := range show {
+			snip := ""
+			if len(r.hit.Snippets) > 0 {
+				snip = strings.NewReplacer(index.SnippetStart, "[", index.SnippetEnd, "]").Replace(r.hit.Snippets[0])
+			}
+			out = append(out, jsonHit{
+				File: r.meta.File, ID: r.meta.ID, Title: r.meta.Title(),
+				Project: r.meta.Project(), CWD: r.meta.CWD,
+				Modified: r.meta.Modified.Format(time.RFC3339),
+				UserTurns: r.meta.UserTurns, Messages: r.meta.Messages, Cost: r.meta.Cost,
+				Relevance: r.hit.Relevance, Importance: r.stats.Importance, Score: r.score,
+				TermsHit: r.hit.TermsHit, TermCount: r.hit.TermCount,
+				Matches: r.hit.Matches, ByRole: r.hit.ByRole, Snippet: snip,
+			})
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
+	}
+
+	fmt.Printf("%d sessions match in %s\n\n", len(ranked), elapsed)
+	for _, r := range show {
+		h, m := r.hit, r.meta
 		snip := ""
 		if len(h.Snippets) > 0 {
 			snip = strings.NewReplacer(index.SnippetStart, "[", index.SnippetEnd, "]").Replace(h.Snippets[0])
 		}
-		fmt.Printf("%-48s %-14s %d/%d terms  %3d hits  Y%d/P%d/T%d\n   %s\n",
-			trunc(m.Title(), 48), trunc(m.Project(), 14), h.TermsHit, h.TermCount, h.Matches,
-			h.ByRole["user"], h.ByRole["assistant"], h.ByRole["toolResult"], trunc(snip, 110))
+		age := "—"
+		if !m.Modified.IsZero() {
+			age = score.Age(now.Sub(m.Modified))
+		}
+		terms := "filter"
+		if h.TermCount > 0 {
+			terms = fmt.Sprintf("%d/%d", h.TermsHit, h.TermCount)
+		}
+		fmt.Printf("%-44s %-14s %4s  rel %.2f  %-6s %3d hits  Y%d/P%d/T%d\n",
+			trunc(m.Title(), 44), trunc(m.Project(), 14), age, h.Relevance, terms, h.Matches,
+			h.ByRole["user"], h.ByRole["assistant"], h.ByRole["toolResult"])
+		if snip != "" {
+			fmt.Printf("   %s\n", trunc(snip, 110))
+		}
+		fmt.Printf("   %s\n", m.File)
 	}
 	return nil
 }
